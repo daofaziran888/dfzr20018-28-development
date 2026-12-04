@@ -28,6 +28,14 @@ _CROSS_REFS: dict[str, dict[str, str]] = {
     "purchase": {"关联仓储批次": "warehouse"},
     "shipment": {"关联订单": "purchase", "关联仓储批次": "warehouse"},
     "return_order": {"关联发运单": "shipment", "关联订单": "purchase"},
+    # 退件认领单：候选与最终核定归属都指向发运单/采购订单；
+    # 候选快照保存在记录内部，顶层关联字段只在核定后写入最终归属。
+    "return_claim": {
+        "关联发运单": "shipment",
+        "关联订单": "purchase",
+        "最终关联发运单": "shipment",
+        "最终关联订单": "purchase",
+    },
     "annual_output": {"关联采收批次": "harvest", "关联地块": "plot"},
 }
 
@@ -51,6 +59,27 @@ class Store:
 
     def connect(self):
         return sqlite3.connect(self.path, timeout=10)
+
+    def active_db(self):
+        """Return the sqlite connection of the currently open ``store.edit`` transaction."""
+        active = self.active.get()
+        return active[0] if active else None
+
+    def persist_module_on_active_db(self, module: str, rows: list[dict[str, Any]]) -> bool:
+        """Write another module's JSON rows on the open edit transaction.
+
+        Cross-module side effects (e.g. 发运单补记实退) must join the same
+        ``BEGIN IMMEDIATE`` transaction instead of opening a second connection,
+        which would deadlock on the write lock.
+        """
+        db = self.active_db()
+        if db is None:
+            return False
+        db.execute(
+            "UPDATE modules SET records=? WHERE name=?",
+            (json.dumps(rows, ensure_ascii=False), module),
+        )
+        return True
 
     @contextmanager
     def edit(self, module):

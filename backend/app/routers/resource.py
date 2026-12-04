@@ -1,6 +1,10 @@
 """统一资源接口：查询、导出、登记和动作按模块 key 分派到领域服务。
 
 支持跨模块关联查询 /api/cross/{source}/{source_id}/{target}。
+
+路由注册顺序：固定路径（export/refs/chains/cross/trace）必须在通用的
+``/{module}/{entry_id}`` 之前声明，否则 /api/refs/shipment 这类三段固定路径
+会被通用详情路由抢先匹配并因 entry_id 非整数返回 422。
 """
 from __future__ import annotations
 
@@ -62,7 +66,7 @@ def export_entries(
     items, _ = service.list_entries(
         filters=filters, keyword=keyword, status=status, page=1, size=1_000_000)
     output = io.StringIO()
-    output.write("\ufeff")
+    output.write("\ufeff")  # UTF-8 BOM，方便 Excel 直接打开
     writer = csv.writer(output, lineterminator="\n")
     writer.writerow(["id", *service.LIST_FIELDS, "status"])
     for item in items:
@@ -78,13 +82,30 @@ def export_entries(
     )
 
 
-@router.get("/{module}/{entry_id}", response_model=dict)
-def get_entry(module: str, entry_id: int) -> dict[str, Any]:
+@router.get("/refs/{module}")
+def module_references(module: str) -> dict[str, Any]:
+    """查看指定模块的跨模块引用关系。
+
+    返回：该模块引用了哪些模块，以及哪些模块引用了该模块。
+    """
     service = require_service(module)
-    entry = service.get_entry(entry_id)
-    if entry is None:
-        raise HTTPException(status_code=404, detail=f"{service.ENTITY} {entry_id} 不存在或已归档")
-    return entry
+    refs_out = store.get_cross_ref_targets(module)
+    refs_in = store.get_referencing_modules(module)
+    return {
+        "module": module,
+        "entity": service.ENTITY,
+        "references_out": {field: target for field, target in refs_out.items()},
+        "referenced_by": [{"module": m, "via_field": f} for m, f in refs_in],
+    }
+
+
+@router.get("/chains/check")
+def check_chains() -> dict[str, Any]:
+    """全链路完整性校验：检查所有三条业务链路的跨模块引用是否都有效。
+
+    返回每个品种的链路状态、缺失项和汇总信息。
+    """
+    return check_all_chains()
 
 
 @router.get("/cross/{source_module}/{source_id}/{target_module}")
@@ -113,23 +134,6 @@ def cross_module_query(
     }
 
 
-@router.get("/refs/{module}")
-def module_references(module: str) -> dict[str, Any]:
-    """查看指定模块的跨模块引用关系。
-
-    返回：该模块引用了哪些模块，以及哪些模块引用了该模块。
-    """
-    service = require_service(module)
-    refs_out = store.get_cross_ref_targets(module)
-    refs_in = store.get_referencing_modules(module)
-    return {
-        "module": module,
-        "entity": service.ENTITY,
-        "references_out": {field: target for field, target in refs_out.items()},
-        "referenced_by": [{"module": m, "via_field": f} for m, f in refs_in],
-    }
-
-
 @router.get("/trace/{module}/{entry_id}")
 def trace_entry_chain(module: str, entry_id: int) -> dict[str, Any]:
     """全程链路追踪：从任意模块的记录出发，向上追溯所有上游依赖，向下查找所有下游引用。
@@ -143,13 +147,13 @@ def trace_entry_chain(module: str, entry_id: int) -> dict[str, Any]:
     return result
 
 
-@router.get("/chains/check")
-def check_chains() -> dict[str, Any]:
-    """全链路完整性校验：检查所有三条业务链路的跨模块引用是否都有效。
-
-    返回每个品种的链路状态、缺失项和汇总信息。
-    """
-    return check_all_chains()
+@router.get("/{module}/{entry_id}", response_model=dict)
+def get_entry(module: str, entry_id: int) -> dict[str, Any]:
+    service = require_service(module)
+    entry = service.get_entry(entry_id)
+    if entry is None:
+        raise HTTPException(status_code=404, detail=f"{service.ENTITY} {entry_id} 不存在或已归档")
+    return entry
 
 
 @router.post("/{module}", response_model=ActionResult)
@@ -164,5 +168,5 @@ def create_entry(module: str, payload: EntryPayload) -> ActionResult:
 @router.post("/{module}/{entry_id}/actions", response_model=ActionResult)
 def run_action(module: str, entry_id: int, payload: ActionPayload) -> ActionResult:
     service = require_service(module)
-    entry, message = service.run_action(entry_id, payload.action.strip())
+    entry, message = service.run_action(entry_id, payload.action.strip(), payload)
     return ActionResult(ok=entry is not None, message=message, entry=entry)

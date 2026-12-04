@@ -27,6 +27,7 @@ _DEPENDENCY_CHAIN: dict[str, list[str]] = {
     "purchase": ["warehouse", "quality_test"],
     "shipment": ["purchase", "warehouse"],
     "return_order": ["shipment", "purchase", "warehouse"],
+    "return_claim": ["shipment", "purchase", "warehouse"],
     "annual_output": ["harvest", "plot"],
     "price_trend": [],
     "certification": [],

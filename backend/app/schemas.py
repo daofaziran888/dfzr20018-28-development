@@ -29,3 +29,5 @@ class EntryPayload(BaseModel):
 class ActionPayload(BaseModel):
     action: str
     remark: str | None = None
+    # 领域动作的结构化参数（如候选发运单、箱号、确认人、实退数量）。
+    values: dict[str, Any] = Field(default_factory=dict)

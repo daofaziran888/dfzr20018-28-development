@@ -18,6 +18,7 @@ from app.services.certification import CertificationService
 from app.services.purchase import PurchaseService
 from app.services.shipment import ShipmentService
 from app.services.return_order import ReturnOrderService
+from app.services.return_claim import ReturnClaimService
 from app.services.price_trend import PriceTrendService
 from app.services.annual_output import AnnualOutputService
 
@@ -38,9 +39,16 @@ SERVICES: dict[str, BaseModuleService] = {
     "purchase": PurchaseService(),
     "shipment": ShipmentService(),
     "return_order": ReturnOrderService(),
+    "return_claim": ReturnClaimService(),
     "price_trend": PriceTrendService(),
     "annual_output": AnnualOutputService(),
 }
+
+# 退件认领单的兼容模块键：同一领域服务、同一份存储（MODULE 固定为 return_claim），
+# 便于按 return_claim_order / claim_order / claim 等命名访问同一聚合。
+_RETURN_CLAIM_SERVICE = SERVICES["return_claim"]
+for _alias in ("return_claim_order", "claim_order", "claim"):
+    SERVICES[_alias] = _RETURN_CLAIM_SERVICE
 
 
 def service_for(module: str) -> BaseModuleService | None:
